@@ -1,2 +1,5 @@
-<!--@subject Order {{var order.increment_id}} in manual processing. Release required! @-->
-The order {{var order.increment_id}} requires manual processing on the basis of the blacklist. Please check the order in Magento and set the status!
+<!--@subject {{trans "Order %increment_id in manual processing. Release required!" increment_id=$order.increment_id}} @-->
+<!--@vars {
+"var order.increment_id":"Order Number"
+} @-->
+{{trans "Order %increment_id was put on hold because it matches the list of blocked customers. Please check the order in Magento and release it with Unhold." increment_id=$order.increment_id}}

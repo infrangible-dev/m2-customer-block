@@ -2,161 +2,110 @@
 
 declare(strict_types=1);
 
+/**
+ * @author      Andreas Knollmann
+ * @copyright   Copyright (c) 2014-2026 Softwareentwicklung Andreas Knollmann
+ * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ */
+
 namespace Infrangible\CustomerBlock\Observer;
 
 use Exception;
-use Infrangible\CustomerBlock\Helper\Data;
+use Infrangible\CustomerBlock\Model\Notification;
+use Infrangible\CustomerBlock\Model\OrderChecker;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Sales\Model\Order;
-use Magento\Sales\Model\Order\Address;
 use Magento\Sales\Model\Order\Payment;
 use Magento\Sales\Model\ResourceModel\OrderFactory;
 use Psr\Log\LoggerInterface;
 
 /**
- * @author      Andreas Knollmann
- * @copyright   2014-2024 Softwareentwicklung Andreas Knollmann
- * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ * Puts orders of blocked customers on hold as soon as they reach the status of new orders of their payment method.
  */
 class SalesOrderSaveAfter implements ObserverInterface
 {
-    /** @var Data */
-    protected $helper;
-
-    /** @var LoggerInterface */
-    protected $logging;
-
-    /** @var OrderFactory */
-    protected $resourceFactory;
-
+    /**
+     * @param OrderChecker $orderChecker
+     * @param Notification $notification
+     * @param LoggerInterface $logging
+     * @param OrderFactory $resourceFactory
+     */
     public function __construct(
-        Data $helper,
-        LoggerInterface $logging,
-        OrderFactory $resourceFactory
+        protected OrderChecker $orderChecker,
+        protected Notification $notification,
+        protected LoggerInterface $logging,
+        protected OrderFactory $resourceFactory
     ) {
-        $this->helper = $helper;
-        $this->logging = $logging;
-        $this->resourceFactory = $resourceFactory;
     }
 
+    /**
+     * Checks the order, unless an admin has already released it.
+     *
+     * @param Observer $observer
+     *
+     * @return void
+     */
     public function execute(Observer $observer): void
     {
-        /** @var Order $order */
         $order = $observer->getData('order');
 
-        if ($order->getData('is_unblocked')) {
+        if (! $order instanceof Order ||
+            $order->getData('is_unblocked') ||
+            ! $this->isChangeTo($order, $this->getNewOrderStatus($order)) ||
+            ! $this->orderChecker->isBlocked($order)) {
             return;
         }
 
         try {
-            /** @var Payment $payment */
-            $payment = $order->getPayment();
+            $order->hold();
+            $order->setData('is_blocked', 1);
 
-            $checkOrderStatus = $payment->getMethodInstance()->getConfigData('order_status');
-        } catch (LocalizedException $exception) {
+            $this->resourceFactory->create()->save($order);
+
+            $this->notification->send($order);
+        } catch (Exception $exception) {
             $this->logging->error($exception);
-
-            $checkOrderStatus = Order::STATE_PROCESSING;
-        }
-
-        if ($checkOrderStatus === null) {
-            $checkOrderStatus = Order::STATE_PROCESSING;
-        }
-
-        if ($this->_isStateChangeTo(
-            $order,
-            $checkOrderStatus
-        )) {
-            // status-change detected that triggers check
-            try {
-                if ($this->isBlockedByEmail($order) || $this->isBlockedByAddress($order->getShippingAddress()) ||
-                    $this->isBlockedByCustomer($order) || $this->isBlockedByPaypalPayerId($order)) {
-                    // order matches block criteria
-
-                    $order->hold();
-                    $order->setData(
-                        'is_blocked',
-                        1
-                    );
-
-                    $this->resourceFactory->create()->save($order);
-
-                    $this->helper->sendOrderNotification($order);
-                }
-            } catch (Exception $exception) {
-                $this->logging->error($exception);
-            }
         }
     }
 
-    protected function _isStateChangeTo(Order $order, string $state): bool
-    {
-        return (($order->getOrigData('state') != $state && $order->getData('state') == $state) ||
-            ($order->getOrigData('status') != $state && $order->getData('status') == $state));
-    }
-
-    public function isBlockedByEmail(Order $order): bool
-    {
-        return $this->helper->isBlockedEmail($order->getCustomerEmail());
-    }
-
-    public function isBlockedByCustomer(Order $order): bool
-    {
-        $firstNames = [$order->getCustomerFirstname()];
-        $lastNames = [$order->getCustomerLastname()];
-        $cities = [];
-
-        foreach ($order->getAddresses() as $address) {
-            $firstNames[] = $address->getFirstname();
-            $lastNames[] = $address->getLastname();
-            $cities[] = $address->getCity();
-        }
-
-        $firstNames = array_unique($firstNames);
-        $lastNames = array_unique($lastNames);
-        $cities = array_unique($cities);
-
-        foreach ($firstNames as $firstname) {
-            foreach ($lastNames as $lastname) {
-                foreach ($cities as $city) {
-                    if ($this->helper->isBlockedCustomer(
-                        $firstname,
-                        $lastname,
-                        $city
-                    )) {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-
-    public function isBlockedByAddress(Address $address): bool
-    {
-        return $this->helper->isBlockedAddress(
-            $address->getStreetLine(1),
-            $address->getStreetLine(2),
-            $address->getPostcode(),
-            $address->getCity()
-        );
-    }
-
-    public function isBlockedByPaypalPayerId(Order $order): bool
+    /**
+     * Returns the status of new orders in the configuration of the payment method.
+     *
+     * @param Order $order
+     *
+     * @return string
+     */
+    private function getNewOrderStatus(Order $order): string
     {
         $payment = $order->getPayment();
 
-        if ($payment) {
-            $additionalInformation = $payment->getAdditionalInformation();
-            if (is_string($additionalInformation)) {
-                $additionalInformation = @unserialize($additionalInformation);
-            }
+        try {
+            $status = $payment instanceof Payment ?
+                $payment->getMethodInstance()->getConfigData('order_status') : null;
+        } catch (LocalizedException $exception) {
+            $this->logging->error($exception);
 
-            if (is_array($additionalInformation) && isset($additionalInformation[ 'paypal_payer_id' ])) {
-                return $this->helper->isBlockedPaypalPayerId($additionalInformation[ 'paypal_payer_id' ]);
+            $status = null;
+        }
+
+        return is_string($status) && $status !== '' ? $status : Order::STATE_PROCESSING;
+    }
+
+    /**
+     * Returns whether the state or the status of the order has just changed to the value.
+     *
+     * @param Order $order
+     * @param string $value
+     *
+     * @return bool
+     */
+    private function isChangeTo(Order $order, string $value): bool
+    {
+        foreach (['state', 'status'] as $fieldName) {
+            if ($order->getData($fieldName) === $value && $order->getOrigData($fieldName) !== $value) {
+                return true;
             }
         }
 

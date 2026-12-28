@@ -2,162 +2,109 @@
 
 declare(strict_types=1);
 
-namespace Infrangible\CustomerBlock\Helper;
-
-use Exception;
-use Infrangible\Core\Helper\Stores;
-use Infrangible\CustomerBlock\Model\ResourceModel\Criteria\Collection;
-use Infrangible\CustomerBlock\Model\ResourceModel\Criteria\CollectionFactory;
-use Magento\Framework\App\Area;
-use Magento\Framework\Mail\Template\TransportBuilder;
-use Magento\Sales\Model\Order;
-use Psr\Log\LoggerInterface;
-
 /**
  * @author      Andreas Knollmann
- * @copyright   2014-2024 Softwareentwicklung Andreas Knollmann
+ * @copyright   Copyright (c) 2014-2026 Softwareentwicklung Andreas Knollmann
  * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ */
+
+namespace Infrangible\CustomerBlock\Helper;
+
+use Infrangible\CustomerBlock\Model\ResourceModel\Criteria\CollectionFactory;
+
+/**
+ * Compares values with the list of blocked customers. Upper and lower case do not matter.
  */
 class Data
 {
-    /** @var Stores */
-    protected $storeHelper;
-
-    /** @var LoggerInterface */
-    protected $logging;
-
-    /** @var CollectionFactory */
-    protected $collectionFactory;
-
-    /** @var TransportBuilder */
-    protected $transportBuilder;
-
-    public function __construct(
-        Stores $storeHelper,
-        LoggerInterface $logging,
-        CollectionFactory $collectionFactory,
-        TransportBuilder $transportBuilder
-    ) {
-        $this->storeHelper = $storeHelper;
-        $this->logging = $logging;
-        $this->collectionFactory = $collectionFactory;
-        $this->transportBuilder = $transportBuilder;
+    /**
+     * @param CollectionFactory $collectionFactory
+     */
+    public function __construct(protected CollectionFactory $collectionFactory)
+    {
     }
 
+    /**
+     * Returns whether the email address is blocked.
+     *
+     * @param string $email
+     *
+     * @return bool
+     */
     public function isBlockedEmail(string $email): bool
     {
-        $collection = $this->_getCollection();
-
-        $collection->addFieldToFilter(
-            'email',
-            $email
-        );
-
-        return $collection->getSize() > 0;
+        return trim($email) !== '' && $this->hasEntry(['email' => $email]);
     }
 
-    public function isBlockedCustomer(?string $firstname, ?string $lastname, ?string $city): bool
+    /**
+     * Returns whether a person in a city is blocked.
+     *
+     * @param string $firstname
+     * @param string $lastname
+     * @param string $city
+     *
+     * @return bool
+     */
+    public function isBlockedCustomer(string $firstname, string $lastname, string $city): bool
     {
-        $collection = $this->_getCollection();
-
-        $collection->addFieldToFilter(
-            'firstname',
-            $firstname
-        );
-        $collection->addFieldToFilter(
-            'lastname',
-            $lastname
-        );
-        $collection->addFieldToFilter(
-            'city',
-            $city
-        );
-
-        return $collection->getSize() > 0;
+        return trim($firstname) !== '' &&
+            trim($lastname) !== '' &&
+            trim($city) !== '' &&
+            $this->hasEntry(['firstname' => $firstname, 'lastname' => $lastname, 'city' => $city]);
     }
 
+    /**
+     * Returns whether an address is blocked.
+     *
+     * The second line and the postcode can be empty, but then they have to be empty in the entry, too.
+     *
+     * @param string $street1
+     * @param string $street2
+     * @param string $postcode
+     * @param string $city
+     *
+     * @return bool
+     */
     public function isBlockedAddress(string $street1, string $street2, string $postcode, string $city): bool
     {
-        $collection = $this->_getCollection();
-
-        if ($street1 !== '') {
-            $collection->addFieldToFilter(
-                'street_1',
-                $street1
+        return trim($street1) !== '' &&
+            trim($city) !== '' &&
+            $this->hasEntry(
+                ['street_1' => $street1, 'street_2' => $street2, 'postcode' => $postcode, 'city' => $city]
             );
-        }
-
-        if ($street2 !== '') {
-            $collection->addFieldToFilter(
-                'street_2',
-                $street2
-            );
-        }
-
-        if ($postcode !== '') {
-            $collection->addFieldToFilter(
-                'postcode',
-                $postcode
-            );
-        }
-
-        if ($city !== '') {
-            $collection->addFieldToFilter(
-                'city',
-                $city
-            );
-        }
-
-        return $collection->getSize() > 0;
     }
 
+    /**
+     * Returns whether a PayPal account is blocked.
+     *
+     * @param string $payerId
+     *
+     * @return bool
+     */
     public function isBlockedPaypalPayerId(string $payerId): bool
     {
-        $collection = $this->_getCollection();
+        return trim($payerId) !== '' && $this->hasEntry(['paypal_payer_id' => $payerId]);
+    }
 
-        $collection->addFieldToFilter(
-            'paypal_payer_id',
-            $payerId
-        );
+    /**
+     * Returns whether there is an entry with all the values.
+     *
+     * @param array $values
+     *
+     * @phpstan-param array<string, string> $values
+     *
+     * @return bool
+     */
+    private function hasEntry(array $values): bool
+    {
+        $collection = $this->collectionFactory->create();
+
+        foreach ($values as $fieldName => $value) {
+            $value = trim($value);
+
+            $collection->addFieldToFilter($fieldName, $value === '' ? [['null' => true], ['eq' => '']] : $value);
+        }
 
         return $collection->getSize() > 0;
-    }
-
-    protected function _getCollection(): Collection
-    {
-        return $this->collectionFactory->create();
-    }
-
-    public function sendOrderNotification(Order $order): void
-    {
-        try {
-            $receiver =
-                $this->storeHelper->getExplodedConfigValues('infrangible_customerblock/order_notification/receiver');
-
-            if ($receiver) {
-                $sender = $this->storeHelper->getStoreConfig('infrangible_customerblock/order_notification/identity');
-                $templateIdentifier =
-                    $this->storeHelper->getStoreConfig('infrangible_customerblock/order_notification/template');
-
-                /** @noinspection PhpDeprecationInspection */
-                $this->transportBuilder->setFrom($sender);
-                foreach ($receiver as $email) {
-                    $this->transportBuilder->addTo($email);
-                }
-
-                $this->transportBuilder->setTemplateIdentifier($templateIdentifier);
-                $this->transportBuilder->setTemplateOptions([
-                    'area'  => Area::AREA_FRONTEND,
-                    'store' => $this->storeHelper->getStore()->getId()
-                ]);
-                $this->transportBuilder->setTemplateVars(['order' => $order]);
-
-                $transport = $this->transportBuilder->getTransport();
-
-                $transport->sendMessage();
-            }
-        } catch (Exception $exception) {
-            $this->logging->error($exception);
-        }
     }
 }

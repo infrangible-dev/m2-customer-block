@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+
+<!--
+ * @author      Andreas Knollmann
+ * @copyright   Copyright (c) 2014-2026 Softwareentwicklung Andreas Knollmann
+ * @license     http://www.opensource.org/licenses/mit-license.php MIT
+-->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="controller_action_predispatch_sales_order_massUnhold">
+        <observer name="infrangible_customerblock" instance="Infrangible\CustomerBlock\Observer\AllowUnhold"/>
+    </event>
+    <event name="controller_action_predispatch_sales_order_unhold">
+        <observer name="infrangible_customerblock" instance="Infrangible\CustomerBlock\Observer\AllowUnhold"/>
+    </event>
+</config>

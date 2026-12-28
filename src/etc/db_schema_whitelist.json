@@ -1,0 +1,24 @@
+{
+    "customer_block_criteria": {
+        "column": {
+            "criteria_id": true,
+            "email": true,
+            "firstname": true,
+            "lastname": true,
+            "street_1": true,
+            "street_2": true,
+            "postcode": true,
+            "city": true,
+            "paypal_payer_id": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    },
+    "sales_order": {
+        "column": {
+            "is_blocked": true,
+            "is_unblocked": true
+        }
+    }
+}

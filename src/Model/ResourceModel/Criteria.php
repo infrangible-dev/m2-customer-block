@@ -2,22 +2,28 @@
 
 declare(strict_types=1);
 
+/**
+ * @author      Andreas Knollmann
+ * @copyright   Copyright (c) 2014-2026 Softwareentwicklung Andreas Knollmann
+ * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ */
+
 namespace Infrangible\CustomerBlock\Model\ResourceModel;
 
 use Magento\Framework\Model\ResourceModel\Db\AbstractDb;
 
 /**
- * @author      Andreas Knollmann
- * @copyright   2014-2024 Softwareentwicklung Andreas Knollmann
- * @license     http://www.opensource.org/licenses/mit-license.php MIT
+ * Resource model of the entries.
  */
 class Criteria extends AbstractDb
 {
-    protected function _construct()
+    /**
+     * Sets the table and its primary key.
+     *
+     * @return void
+     */
+    protected function _construct(): void
     {
-        $this->_init(
-            'customer_block_criteria',
-            'criteria_id'
-        );
+        $this->_init('customer_block_criteria', 'criteria_id');
     }
 }
